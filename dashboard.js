@@ -23,6 +23,11 @@ function Dashboard() {
     const [libraryItems, setLibraryItems] = React.useState([]);
     const [gmailLinked, setGmailLinked] = React.useState(localStorage.getItem('lift_gmail_linked') === 'true');
     const [isLinking, setIsLinking] = React.useState(false);
+    
+    // New states for specific features
+    const [activeShelfId, setActiveShelfId] = React.useState(null);
+    const [selectedBucketIds, setSelectedBucketIds] = React.useState([]);
+    const [previewItem, setPreviewItem] = React.useState(null);
 
     // Initialization
     React.useEffect(() => {
@@ -40,28 +45,10 @@ function Dashboard() {
 
         // Initialize dummy items if empty
         const storedBucket = JSON.parse(localStorage.getItem('lift_bucket_items') || '[]');
-        if (storedBucket.length === 0 && role === 'admin') {
-            const initialBucket = [
-                { id: 1, name: 'Guest_Upload_IMG_8092.jpg', size: '4.2 MB', date: 'Just now' },
-                { id: 2, name: 'Guest_Video_Rec_01.mp4', size: '15.6 MB', date: '2 hours ago' }
-            ];
-            setBucketItems(initialBucket);
-            localStorage.setItem('lift_bucket_items', JSON.stringify(initialBucket));
-        } else {
-            setBucketItems(storedBucket);
-        }
+        setBucketItems(storedBucket);
 
         const storedLibrary = JSON.parse(localStorage.getItem('lift_library_items') || '[]');
-        if (storedLibrary.length === 0) {
-            const initialLibrary = [
-                { id: 101, name: 'Service_Sunday.jpg', type: 'image' },
-                { id: 102, name: 'Youth_Camp.jpg', type: 'image' }
-            ];
-            setLibraryItems(initialLibrary);
-            localStorage.setItem('lift_library_items', JSON.stringify(initialLibrary));
-        } else {
-            setLibraryItems(storedLibrary);
-        }
+        setLibraryItems(storedLibrary);
     }, []);
 
     const saveUsers = (newUsers) => {
@@ -116,13 +103,18 @@ function Dashboard() {
     const handleAddShelf = () => {
         const name = prompt("Enter new shelf name:");
         if (name) {
-            saveShelves([...shelves, { id: Date.now(), name, items: 0, size: '0 MB' }]);
+            saveShelves([...shelves, { id: Date.now(), name }]);
         }
     };
 
     const handleDeleteShelf = (id) => {
-        if (confirm("Delete this shelf?")) {
+        if (confirm("Delete this shelf? All items inside will remain in the main Library but won't be in a shelf anymore.")) {
             saveShelves(shelves.filter(s => s.id !== id));
+            // Remove shelf association from items
+            const updatedLibrary = libraryItems.map(item => item.shelfId === id ? { ...item, shelfId: null } : item);
+            setLibraryItems(updatedLibrary);
+            localStorage.setItem('lift_library_items', JSON.stringify(updatedLibrary));
+            if (activeShelfId === id) setActiveShelfId(null);
         }
     };
 
@@ -151,38 +143,68 @@ function Dashboard() {
             const newItem = {
                 id: Date.now(),
                 name: file.name,
-                type: file.type.includes('video') ? 'video' : 'image'
+                type: file.type.includes('video') ? 'video' : 'image',
+                shelfId: activeShelfId // if uploaded while in a shelf, add to it
             };
             const updatedLibrary = [newItem, ...libraryItems];
             setLibraryItems(updatedLibrary);
             localStorage.setItem('lift_library_items', JSON.stringify(updatedLibrary));
-            alert(`${file.name} uploaded successfully to Library!`);
+            alert(`${file.name} uploaded successfully!`);
         }
     };
 
-    const handleMoveToShelf = (item) => {
-        if (shelves.length === 0) {
-            alert("Please create a shelf first to organize your media.");
+    const handleMoveToShelf = (itemIds, targetShelfId) => {
+        if (!targetShelfId) {
+            alert("Please select a shelf first.");
             return;
         }
+
+        // Find items from bucket
+        const itemsToMove = bucketItems.filter(b => itemIds.includes(b.id));
         
         // Remove from bucket
-        const updatedBucket = bucketItems.filter(b => b.id !== item.id);
+        const updatedBucket = bucketItems.filter(b => !itemIds.includes(b.id));
         setBucketItems(updatedBucket);
         localStorage.setItem('lift_bucket_items', JSON.stringify(updatedBucket));
+        setSelectedBucketIds([]);
 
-        // Add to library
-        const newItem = { id: Date.now(), name: item.name, type: item.name.includes('.mp4') ? 'video' : 'image' };
-        const updatedLibrary = [newItem, ...libraryItems];
+        // Add to library with shelfId
+        const newLibraryItems = itemsToMove.map(item => ({
+            id: Date.now() + Math.random(),
+            name: item.name,
+            type: item.name.includes('.mp4') ? 'video' : 'image',
+            shelfId: targetShelfId
+        }));
+        
+        const updatedLibrary = [...newLibraryItems, ...libraryItems];
         setLibraryItems(updatedLibrary);
         localStorage.setItem('lift_library_items', JSON.stringify(updatedLibrary));
 
-        // Optionally add to shelf count
-        const updatedShelves = [...shelves];
-        updatedShelves[0].items += 1;
-        saveShelves(updatedShelves);
+        const shelfName = shelves.find(s => s.id === targetShelfId)?.name || 'Shelf';
+        alert(`Moved ${itemsToMove.length} item(s) to ${shelfName}.`);
+    };
+
+    const handleBulkMoveToShelf = () => {
+        if (selectedBucketIds.length === 0) return;
+        if (shelves.length === 0) {
+            alert("Please create a shelf first.");
+            return;
+        }
         
-        alert(`Moved ${item.name} to Library and default Shelf.`);
+        // Simple prompt to pick a shelf if multiple exist, or just use first one
+        let targetShelfId = shelves[0].id;
+        if (shelves.length > 1) {
+            const shelfNames = shelves.map((s, i) => `${i + 1}: ${s.name}`).join('\n');
+            const choice = prompt(`Select a shelf by number:\n${shelfNames}`, "1");
+            const index = parseInt(choice) - 1;
+            if (shelves[index]) {
+                targetShelfId = shelves[index].id;
+            } else {
+                return; // invalid choice
+            }
+        }
+        
+        handleMoveToShelf(selectedBucketIds, targetShelfId);
     };
 
     const handleDeleteBucketItem = (id) => {
@@ -190,11 +212,12 @@ function Dashboard() {
             const updated = bucketItems.filter(b => b.id !== id);
             setBucketItems(updated);
             localStorage.setItem('lift_bucket_items', JSON.stringify(updated));
+            setSelectedBucketIds(prev => prev.filter(selectedId => selectedId !== id));
         }
     };
 
     const handleDeleteLibraryItem = (id) => {
-        if(confirm("Delete this media from the library?")) {
+        if(confirm("Delete this media?")) {
             const updated = libraryItems.filter(l => l.id !== id);
             setLibraryItems(updated);
             localStorage.setItem('lift_library_items', JSON.stringify(updated));
@@ -202,7 +225,14 @@ function Dashboard() {
     };
 
     const handleDownload = (name) => {
-        alert(`Starting download for ${name}...`);
+        // Simulate a file download prompt
+        const dummyElement = document.createElement('a');
+        dummyElement.href = '#'; 
+        dummyElement.download = name;
+        document.body.appendChild(dummyElement);
+        dummyElement.click();
+        document.body.removeChild(dummyElement);
+        alert(`Downloading ${name} to your device...`);
     };
 
     const handleUpdatePassword = (e) => {
@@ -222,8 +252,54 @@ function Dashboard() {
         }
     };
 
+    const toggleBucketSelection = (id) => {
+        setSelectedBucketIds(prev => 
+            prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+        );
+    };
+
+    const toggleSelectAllBucket = () => {
+        if (selectedBucketIds.length === bucketItems.length) {
+            setSelectedBucketIds([]);
+        } else {
+            setSelectedBucketIds(bucketItems.map(b => b.id));
+        }
+    };
+
     return (
         <div className="h-screen flex bg-gray-50" data-name="Dashboard" data-file="dashboard.js">
+            {/* Media Preview Modal */}
+            {previewItem && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-90 p-4 sm:p-8" onClick={() => setPreviewItem(null)}>
+                    <button className="absolute top-4 right-4 text-white hover:text-gray-300 transition-colors p-2" onClick={() => setPreviewItem(null)}>
+                        <div className="icon-x text-3xl"></div>
+                    </button>
+                    
+                    <div className="relative max-w-5xl w-full max-h-full flex flex-col items-center justify-center bg-black rounded-lg overflow-hidden" onClick={e => e.stopPropagation()}>
+                        {previewItem.type === 'video' ? (
+                            <video 
+                                src="https://www.w3schools.com/html/mov_bbb.mp4" 
+                                controls 
+                                autoPlay 
+                                className="max-w-full max-h-[80vh] object-contain"
+                            >
+                                Your browser does not support HTML video.
+                            </video>
+                        ) : (
+                            <img 
+                                src="https://images.unsplash.com/photo-1611162617474-5b21e879e113?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&q=80" 
+                                alt={previewItem.name} 
+                                className="max-w-full max-h-[80vh] object-contain"
+                            />
+                        )}
+                        <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black to-transparent p-4">
+                            <h3 className="text-white font-medium text-lg">{previewItem.name}</h3>
+                            <p className="text-gray-300 text-sm">Preview only - Simulated content</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Sidebar */}
             <aside className="w-[var(--sidebar-width)] bg-white border-r border-gray-200 flex flex-col">
                 <div className="h-16 flex items-center px-6 border-b border-gray-200">
@@ -247,32 +323,32 @@ function Dashboard() {
                 <div className="p-4 flex-grow overflow-y-auto">
                     <nav className="space-y-1">
                         {role === 'admin' && (
-                            <button onClick={() => setCurrentView('bucket')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'bucket' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                            <button onClick={() => {setCurrentView('bucket'); setActiveShelfId(null);}} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'bucket' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                                 <div className="icon-inbox text-lg"></div> Needs Review Bucket
                                 {bucketItems.length > 0 && (
-                                    <span className="ml-auto bg-[var(--secondary)] bg-opacity-10 text-[var(--secondary)] py-0.5 px-2 rounded-full text-xs">{bucketItems.length}</span>
+                                    <span className={`ml-auto py-0.5 px-2 rounded-full text-xs font-bold ${currentView === 'bucket' ? 'bg-white bg-opacity-20 text-white' : 'bg-[var(--secondary)] bg-opacity-10 text-[var(--secondary)]'}`}>{bucketItems.length}</span>
                                 )}
                             </button>
                         )}
-                        <button onClick={() => setCurrentView('library')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'library' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                        <button onClick={() => {setCurrentView('library'); setActiveShelfId(null);}} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'library' && !activeShelfId ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                             <div className="icon-image text-lg"></div> Media Library
                         </button>
-                        <button onClick={() => setCurrentView('shelves')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'shelves' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                        <button onClick={() => setCurrentView('shelves')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'shelves' || activeShelfId ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                             <div className="icon-library text-lg"></div> Shelves & Folders
                         </button>
                         {role === 'admin' && (
-                            <button onClick={() => setCurrentView('backup')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'backup' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                            <button onClick={() => {setCurrentView('backup'); setActiveShelfId(null);}} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'backup' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                                 <div className="icon-cloud-upload text-lg"></div> Cloud Backup
                             </button>
                         )}
                         
                         <div className="pt-4 mt-4 border-t border-gray-100">
                             {role === 'admin' && (
-                                <button onClick={() => setCurrentView('users')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'users' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                                <button onClick={() => {setCurrentView('users'); setActiveShelfId(null);}} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'users' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                                     <div className="icon-users text-lg"></div> User Management
                                 </button>
                             )}
-                            <button onClick={() => setCurrentView('settings')} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium ${currentView === 'settings' ? 'bg-[var(--primary)] bg-opacity-10 text-[var(--primary)]' : 'text-gray-700 hover:bg-gray-100'}`}>
+                            <button onClick={() => {setCurrentView('settings'); setActiveShelfId(null);}} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${currentView === 'settings' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-gray-700 hover:bg-gray-100'}`}>
                                 <div className="icon-settings text-lg"></div> Account Settings
                             </button>
                         </div>
@@ -313,9 +389,16 @@ function Dashboard() {
                     {/* Admin Inbox / Bucket View */}
                     {currentView === 'bucket' && role === 'admin' && (
                         <div>
-                            <div className="mb-6">
-                                <h2 className="text-2xl font-bold text-gray-900">Review Bucket</h2>
-                                <p className="text-gray-500">New files uploaded by guests. Review, assign to shelves, or delete them.</p>
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-2xl font-bold text-gray-900">Review Bucket</h2>
+                                    <p className="text-gray-500">New files uploaded by guests. Select items to move them to shelves.</p>
+                                </div>
+                                {selectedBucketIds.length > 0 && (
+                                    <button className="btn btn-primary text-sm" onClick={handleBulkMoveToShelf}>
+                                        <div className="icon-folder-plus mr-2"></div> Move {selectedBucketIds.length} to Shelf
+                                    </button>
+                                )}
                             </div>
                             
                             {bucketItems.length === 0 ? (
@@ -324,77 +407,124 @@ function Dashboard() {
                                     <p className="text-gray-500">Review bucket is empty.</p>
                                 </div>
                             ) : (
-                                <div className="space-y-4">
-                                    {bucketItems.map((item) => (
-                                        <div key={item.id} className="flex items-center justify-between bg-white border border-gray-200 p-4 rounded-lg shadow-sm">
-                                            <div className="flex items-center gap-4">
-                                                <div className="w-16 h-16 bg-gray-200 rounded flex items-center justify-center flex-shrink-0">
-                                                    <div className={item.name.includes('.mp4') ? "icon-video text-2xl text-gray-400" : "icon-image text-2xl text-gray-400"}></div>
+                                <div>
+                                    <div className="mb-4 flex items-center gap-2 px-4">
+                                        <input 
+                                            type="checkbox" 
+                                            className="w-4 h-4 text-[var(--primary)] rounded border-gray-300 cursor-pointer"
+                                            checked={selectedBucketIds.length === bucketItems.length && bucketItems.length > 0}
+                                            onChange={toggleSelectAllBucket}
+                                        />
+                                        <span className="text-sm font-medium text-gray-700">Select All</span>
+                                    </div>
+                                    <div className="space-y-4">
+                                        {bucketItems.map((item) => (
+                                            <div key={item.id} className={`flex items-center justify-between bg-white border p-4 rounded-lg shadow-sm transition-colors ${selectedBucketIds.includes(item.id) ? 'border-[var(--primary)] ring-1 ring-[var(--primary)]' : 'border-gray-200'}`}>
+                                                <div className="flex items-center gap-4">
+                                                    <input 
+                                                        type="checkbox" 
+                                                        className="w-4 h-4 text-[var(--primary)] rounded border-gray-300 cursor-pointer"
+                                                        checked={selectedBucketIds.includes(item.id)}
+                                                        onChange={() => toggleBucketSelection(item.id)}
+                                                    />
+                                                    <div className="w-16 h-16 bg-gray-200 rounded flex items-center justify-center flex-shrink-0 cursor-pointer" onClick={() => toggleBucketSelection(item.id)}>
+                                                        <div className={item.name.includes('.mp4') ? "icon-video text-2xl text-gray-400" : "icon-image text-2xl text-gray-400"}></div>
+                                                    </div>
+                                                    <div className="cursor-pointer" onClick={() => toggleBucketSelection(item.id)}>
+                                                        <h4 className="font-semibold text-gray-900">{item.name}</h4>
+                                                        <p className="text-sm text-gray-500">{item.date} • {item.size}</p>
+                                                    </div>
                                                 </div>
-                                                <div>
-                                                    <h4 className="font-semibold text-gray-900">{item.name}</h4>
-                                                    <p className="text-sm text-gray-500">{item.date} • {item.size}</p>
+                                                <div className="flex gap-2">
+                                                    <button className="px-3 py-1.5 text-sm font-medium border border-gray-300 rounded text-gray-700 hover:bg-gray-50" onClick={() => {
+                                                        if (shelves.length === 0) {
+                                                            alert("Please create a shelf first.");
+                                                            return;
+                                                        }
+                                                        let targetShelfId = shelves[0].id;
+                                                        if (shelves.length > 1) {
+                                                            const shelfNames = shelves.map((s, i) => `${i + 1}: ${s.name}`).join('\n');
+                                                            const choice = prompt(`Select a shelf by number:\n${shelfNames}`, "1");
+                                                            const index = parseInt(choice) - 1;
+                                                            if (shelves[index]) targetShelfId = shelves[index].id;
+                                                        }
+                                                        handleMoveToShelf([item.id], targetShelfId);
+                                                    }}>
+                                                        <div className="icon-folder-plus inline-block mr-1"></div> Move
+                                                    </button>
+                                                    <button className="px-3 py-1.5 text-sm font-medium border border-red-200 rounded text-red-600 hover:bg-red-50" onClick={() => handleDeleteBucketItem(item.id)}>
+                                                        <div className="icon-trash-2 inline-block mr-1"></div>
+                                                    </button>
                                                 </div>
                                             </div>
-                                            <div className="flex gap-2">
-                                                <button className="px-3 py-1.5 text-sm font-medium border border-gray-300 rounded text-gray-700 hover:bg-gray-50" onClick={() => handleMoveToShelf(item)}>
-                                                    <div className="icon-folder-plus inline-block mr-1"></div> Move to Shelf
-                                                </button>
-                                                <button className="px-3 py-1.5 text-sm font-medium border border-red-200 rounded text-red-600 hover:bg-red-50" onClick={() => handleDeleteBucketItem(item.id)}>
-                                                    <div className="icon-trash-2 inline-block mr-1"></div> Delete
-                                                </button>
-                                            </div>
-                                        </div>
-                                    ))}
+                                        ))}
+                                    </div>
                                 </div>
                             )}
                         </div>
                     )}
 
-                    {/* Library View */}
-                    {currentView === 'library' && (
+                    {/* Library View OR Active Shelf View */}
+                    {(currentView === 'library' || activeShelfId) && (
                         <div>
                             <div className="flex items-center justify-between mb-6">
                                 <div>
-                                    <h2 className="text-2xl font-bold text-gray-900">Recent Media</h2>
-                                    {role === 'member' && <p className="text-gray-500 text-sm">Browse and download available media.</p>}
+                                    {activeShelfId ? (
+                                        <div className="flex items-center gap-3">
+                                            <button className="p-2 -ml-2 rounded-full hover:bg-gray-200 text-gray-600 transition-colors" onClick={() => setActiveShelfId(null)}>
+                                                <div className="icon-arrow-left text-xl"></div>
+                                            </button>
+                                            <h2 className="text-2xl font-bold text-gray-900">
+                                                {shelves.find(s => s.id === activeShelfId)?.name || 'Shelf'}
+                                            </h2>
+                                        </div>
+                                    ) : (
+                                        <h2 className="text-2xl font-bold text-gray-900">Recent Media</h2>
+                                    )}
+                                    {role === 'member' && !activeShelfId && <p className="text-gray-500 text-sm">Browse and download available media.</p>}
                                 </div>
                             </div>
                             
-                            {libraryItems.length === 0 ? (
-                                <div className="text-center py-16 bg-white border border-dashed border-gray-300 rounded-xl">
-                                    <div className="icon-image text-4xl text-gray-300 mb-3 mx-auto"></div>
-                                    <p className="text-gray-500">No media in the library yet.</p>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                                    {libraryItems.map((item) => (
-                                        <div key={item.id} className="group relative aspect-square bg-gray-200 rounded-lg overflow-hidden border border-gray-200 cursor-pointer">
-                                            <div className="absolute inset-0 bg-gray-300 flex items-center justify-center">
-                                                <div className={item.type === 'video' ? "icon-video text-4xl text-gray-400" : "icon-image text-4xl text-gray-400"}></div>
-                                            </div>
-                                            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 transition-all flex flex-col justify-between p-3 opacity-0 group-hover:opacity-100">
-                                                <div className="flex justify-end gap-2">
-                                                    <button className="text-white hover:text-blue-400 bg-black bg-opacity-50 p-1.5 rounded-full transition-colors" title="Download" onClick={(e) => {e.stopPropagation(); handleDownload(item.name);}}>
-                                                        <div className="icon-download text-sm"></div>
-                                                    </button>
-                                                    {role === 'admin' && (
-                                                        <button className="text-white hover:text-red-400 bg-black bg-opacity-50 p-1.5 rounded-full transition-colors" title="Delete" onClick={(e) => {e.stopPropagation(); handleDeleteLibraryItem(item.id);}}>
-                                                            <div className="icon-trash-2 text-sm"></div>
-                                                        </button>
-                                                    )}
+                            {(() => {
+                                const itemsToDisplay = activeShelfId 
+                                    ? libraryItems.filter(item => item.shelfId === activeShelfId)
+                                    : libraryItems;
+
+                                return itemsToDisplay.length === 0 ? (
+                                    <div className="text-center py-16 bg-white border border-dashed border-gray-300 rounded-xl">
+                                        <div className="icon-image text-4xl text-gray-300 mb-3 mx-auto"></div>
+                                        <p className="text-gray-500">No media found here.</p>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                                        {itemsToDisplay.map((item) => (
+                                            <div key={item.id} className="group relative aspect-square bg-gray-200 rounded-lg overflow-hidden border border-gray-200 cursor-pointer" onClick={() => setPreviewItem(item)}>
+                                                <div className="absolute inset-0 bg-gray-300 flex items-center justify-center">
+                                                    <div className={item.type === 'video' ? "icon-video text-4xl text-gray-400" : "icon-image text-4xl text-gray-400"}></div>
                                                 </div>
-                                                <div className="text-white text-xs font-medium truncate">{item.name}</div>
+                                                <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 transition-all flex flex-col justify-between p-3 opacity-0 group-hover:opacity-100">
+                                                    <div className="flex justify-end gap-2">
+                                                        <button className="text-white hover:text-blue-400 bg-black bg-opacity-50 p-1.5 rounded-full transition-colors" title="Download" onClick={(e) => {e.stopPropagation(); handleDownload(item.name);}}>
+                                                            <div className="icon-download text-sm"></div>
+                                                        </button>
+                                                        {role === 'admin' && (
+                                                            <button className="text-white hover:text-red-400 bg-black bg-opacity-50 p-1.5 rounded-full transition-colors" title="Delete" onClick={(e) => {e.stopPropagation(); handleDeleteLibraryItem(item.id);}}>
+                                                                <div className="icon-trash-2 text-sm"></div>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <div className="text-white text-xs font-medium truncate">{item.name}</div>
+                                                </div>
                                             </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
+                                        ))}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )}
                     
-                    {/* Shelves View */}
-                    {currentView === 'shelves' && (
+                    {/* Shelves View List */}
+                    {currentView === 'shelves' && !activeShelfId && (
                         <div>
                             <div className="flex items-center justify-between mb-6">
                                 <div>
@@ -420,24 +550,27 @@ function Dashboard() {
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                    {shelves.map((shelf) => (
-                                        <div key={shelf.id} className="bg-white border border-gray-200 rounded-lg p-5 hover:shadow-md transition-shadow cursor-pointer">
-                                            <div className="flex items-center justify-between mb-4">
-                                                <div className="w-10 h-10 rounded-lg bg-[var(--primary)] bg-opacity-10 flex items-center justify-center">
-                                                    <div className="icon-folder text-[var(--primary)] text-xl"></div>
+                                    {shelves.map((shelf) => {
+                                        const itemCount = libraryItems.filter(item => item.shelfId === shelf.id).length;
+                                        return (
+                                            <div key={shelf.id} onClick={() => setActiveShelfId(shelf.id)} className="bg-white border border-gray-200 rounded-lg p-5 hover:shadow-md transition-shadow cursor-pointer">
+                                                <div className="flex items-center justify-between mb-4">
+                                                    <div className="w-10 h-10 rounded-lg bg-[var(--primary)] bg-opacity-10 flex items-center justify-center">
+                                                        <div className="icon-folder text-[var(--primary)] text-xl"></div>
+                                                    </div>
+                                                    <div className="flex gap-2">
+                                                        {role === 'admin' && (
+                                                            <button className="text-gray-400 hover:text-red-600 p-1 rounded hover:bg-red-50" onClick={(e) => {e.stopPropagation(); handleDeleteShelf(shelf.id);}}>
+                                                                <div className="icon-trash-2"></div>
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                                <div className="flex gap-2">
-                                                    {role === 'admin' && (
-                                                        <button className="text-gray-400 hover:text-red-600" onClick={(e) => {e.stopPropagation(); handleDeleteShelf(shelf.id);}}>
-                                                            <div className="icon-trash-2"></div>
-                                                        </button>
-                                                    )}
-                                                </div>
+                                                <h3 className="font-semibold text-gray-900">{shelf.name}</h3>
+                                                <p className="text-sm text-gray-500 mt-1">{itemCount} items</p>
                                             </div>
-                                            <h3 className="font-semibold text-gray-900">{shelf.name}</h3>
-                                            <p className="text-sm text-gray-500 mt-1">{shelf.items} items • {shelf.size}</p>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
